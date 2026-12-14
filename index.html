@@ -1047,27 +1047,38 @@ function parseCSV(text){
 }
 const digits=s=>(s||'').replace(/\D/g,'').slice(0,14);
 const centsBR=b=>Math.round(parseFloat(b.replace(/\./g,'').replace(',','.'))*100);
-const APRE=/Aporte\s+(\d{2}\/\d{2}\/\d{4})\s*-\s*R\$\s*([\d.]*\d,\d{2})/;
-const APRE_G=/Aporte\s+(\d{2}\/\d{2}\/\d{4})\s*-\s*R\$\s*([\d.]*\d,\d{2})/g;
-const VALRE=/Valor solicitado:\s*R\$\s*([\d.]*\d,\d{2})/;
+const APRE=/Aporte\s+(\d{2}\/\d{2}\/\d{4})\s*-\s*(?:R\$\s*)+([\d.]*\d,\d{2})/;
+const APRE_G=/Aporte\s+(\d{2}\/\d{2}\/\d{4})\s*-\s*(?:R\$\s*)+([\d.]*\d,\d{2})/g;
+const VALRE=/Valor solicitado:\s*(?:R\$\s*)+([\d.]*\d,\d{2})/;
 const dDist=(a,b)=>{if(!a||!b)return 1e9;return Math.abs((new Date(a)-new Date(b))/86400000);};
 function readBuf(file){return file.arrayBuffer();}
 
+// Mapeia as colunas do CSV de NFS-e da prefeitura pelo nome (vale para o layout antigo, de 73 colunas, e o novo, de 164)
+function nfseCols(head){
+  const H=(head||[]).map(h=>String(h||'').replace(/^\uFEFF/,'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim());
+  const col=(re,def)=>{const i=H.findIndex(h=>re.test(h));return i>=0?i:def;};
+  const c={nf:col(/^n\S* nfs-e$/,1),emiss:col(/^data hora nfe$/,2),cv:col(/^codigo de verificacao/,3),im:col(/^inscricao municipal do prestador$/,8),
+    canc:col(/^data de cancelamento$/,23),serv:col(/^codigo do servico prestado/,28),tom:col(/^cpf\/cnpj do tomador$/,34),discr:col(/^discriminacao dos servicos$/,72)};
+  c.min=Math.max(c.nf,c.emiss,c.cv,c.im,c.canc,c.serv,c.tom,c.discr)+1;
+  return c;
+}
 function parseNotesInto(idx,idxVal,clients,text,canc){
   const rows=parseCSV(text);
+  // Layout do CSV da prefeitura mudou em dez/2026 (164 colunas, Discriminação no fim): achar as colunas pelo nome do cabeçalho
+  const NC=nfseCols(rows[0]);
   for(let i=1;i<rows.length;i++){const r=rows[i];
-    if(r.length<73||r[28]!=='3205')continue;
-    if((r[23]||'').trim()){const nc=(r[1]||'').trim();if(nc&&canc)canc.add(nc);continue;}   // nota cancelada na prefeitura
-    const cj=digits(r[34]);clients.add(cj);
-    const note={nf:(r[1]||'').trim(),emiss:(r[2]||'').slice(0,10),cv:(r[3]||'').trim(),im:digits(r[8])};
-    const discr=r[72]||'';
+    if(r.length<NC.min||r[NC.serv]!=='3205')continue;
+    if((r[NC.canc]||'').trim()){const nc=(r[NC.nf]||'').trim();if(nc&&canc)canc.add(nc);continue;}   // nota cancelada na prefeitura
+    const cj=digits(r[NC.tom]);clients.add(cj);
+    const note={nf:(r[NC.nf]||'').trim(),emiss:(r[NC.emiss]||'').slice(0,10),cv:(r[NC.cv]||'').trim(),im:digits(r[NC.im])};
+    const discr=r[NC.discr]||'';
     const aps=[...discr.matchAll(APRE_G)];
     if(aps.length){
       for(const m of aps){const p=m[1].split('/'),iso=`${p[2]}-${p[1]}-${p[0]}`,c=centsBR(m[2]);
         const k=cj+'|'+iso+'|'+c;(idx[k]||(idx[k]=[])).push(Object.assign({},note));}
     }else{
       const mv=VALRE.exec(discr);if(!mv)continue;
-      const dp=(r[2]||'').slice(0,10).split('/');
+      const dp=(r[NC.emiss]||'').slice(0,10).split('/');
       note.emiss_iso=dp.length===3?`${dp[2]}-${dp[1]}-${dp[0]}`:'';
       const k=cj+'|'+centsBR(mv[1]);(idxVal[k]||(idxVal[k]=[])).push(note);
     }
